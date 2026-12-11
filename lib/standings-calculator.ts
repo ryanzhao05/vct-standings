@@ -1,4 +1,17 @@
-import { Team, MatchWithTeams } from './supabase';
+import type { Team, MatchWithTeams } from './supabase';
+
+// Group stage matches are best-of-3.
+const MAPS_TO_WIN = 2;
+// Predicted maps have no real round data, so each one is assumed to end 13-7.
+const PREDICTED_MAP_WINNER_ROUNDS = 13;
+const PREDICTED_MAP_LOSER_ROUNDS = 7;
+
+// A match counts toward standings only once one team has reached MAPS_TO_WIN.
+// Unplayed (0-0) and partially entered (e.g. 1-0) predictions are ignored.
+export function isMatchDecided(match: Pick<MatchWithTeams, 'team1_score' | 'team2_score'>): boolean {
+  const { team1_score, team2_score } = match;
+  return team1_score !== team2_score && Math.max(team1_score, team2_score) === MAPS_TO_WIN;
+}
 
 export interface TeamStanding {
   id: number;
@@ -40,109 +53,34 @@ export function calculateStandings(teams: Team[], matches: MatchWithTeams[]): Te
   matches.forEach(match => {
     const team1 = standings[match.team1_id];
     const team2 = standings[match.team2_id];
-    
-    if (!team1 || !team2) return;
 
-    // Use predicted scores if available, otherwise use actual scores
+    if (!team1 || !team2 || !isMatchDecided(match)) return;
+
     const team1Score = match.team1_score;
     const team2Score = match.team2_score;
 
-    // Determine winner and loser
     if (team1Score > team2Score) {
-      // Team 1 wins
       team1.wins++;
       team2.losses++;
-      
-      // Map differentials
-      team1.mapWins += team1Score;
-      team1.mapLosses += team2Score;
-      team2.mapWins += team2Score;
-      team2.mapLosses += team1Score;
-      
-      // Round differentials
-      if (!match.is_completed) {
-        const totalMaps = team1Score + team2Score;
-        
-        // For each map, determine winner and apply 13-7 scoring
-        for (let map = 0; map < totalMaps; map++) {
-          if (map < team1Score) {
-            // Team 1 won 
-            team1.roundWins += 13;
-            team1.roundLosses += 7;
-            team2.roundWins += 7;
-            team2.roundLosses += 13;
-          } else {
-            // Team 2 won 
-            team2.roundWins += 13;
-            team2.roundLosses += 7;
-            team1.roundWins += 7;
-            team1.roundLosses += 13;
-          }
-        }
-      }
-      
-    } else if (team2Score > team1Score) {
-      // Team 2 wins
+    } else {
       team2.wins++;
       team1.losses++;
-      
-      // Map differentials
-      team2.mapWins += team2Score;
-      team2.mapLosses += team1Score;
-      team1.mapWins += team1Score;
-      team1.mapLosses += team2Score;
-      
-      // Round differentials 
-      if (!match.is_completed) {
-        // Calculate per individual map
-        const totalMaps = team1Score + team2Score;
-        
-        // For each map, determine winner and apply 13-7 scoring
-        for (let map = 0; map < totalMaps; map++) {
-          if (map < team2Score) {
-            // Team 2 won 
-            team2.roundWins += 13;
-            team2.roundLosses += 7;
-            team1.roundWins += 7;
-            team1.roundLosses += 13;
-          } else {
-            // Team 1 won 
-            team1.roundWins += 13;
-            team1.roundLosses += 7;
-            team2.roundWins += 7;
-            team2.roundLosses += 13;
-          }
-        }
-      }
-      
-    } else {
-      team1.mapWins += team1Score;
-      team1.mapLosses += team2Score;
-      team2.mapWins += team2Score;
-      team2.mapLosses += team1Score;
-      
-      // Round differentials 
-      if (!match.is_completed) {
-        // Calculate per individual map
-        const totalMaps = team1Score + team2Score;
-        
-        // For each map, determine winner and apply 13-7 scoring
-        for (let map = 0; map < totalMaps; map++) {
-          if (map < team1Score) {
-            // Team 1 won 
-            team1.roundWins += 13;
-            team1.roundLosses += 7;
-            team2.roundWins += 7;
-            team2.roundLosses += 13;
-          } else {
-            // Team 2 won 
-            team2.roundWins += 13;
-            team2.roundLosses += 7;
-            team1.roundWins += 7;
-            team1.roundLosses += 13;
-          }
-        }
-      }
+    }
+
+    team1.mapWins += team1Score;
+    team1.mapLosses += team2Score;
+    team2.mapWins += team2Score;
+    team2.mapLosses += team1Score;
+
+    // Completed matches already have real round totals on the team row (rounds_won / rounds_lost),
+    // so only predicted matches add assumed rounds.
+    if (!match.is_completed) {
+      const team1Rounds = team1Score * PREDICTED_MAP_WINNER_ROUNDS + team2Score * PREDICTED_MAP_LOSER_ROUNDS;
+      const team2Rounds = team2Score * PREDICTED_MAP_WINNER_ROUNDS + team1Score * PREDICTED_MAP_LOSER_ROUNDS;
+      team1.roundWins += team1Rounds;
+      team1.roundLosses += team2Rounds;
+      team2.roundWins += team2Rounds;
+      team2.roundLosses += team1Rounds;
     }
   });
 
@@ -151,12 +89,12 @@ export function calculateStandings(teams: Team[], matches: MatchWithTeams[]): Te
   
   // Helper function to get head-to-head matches between two teams
   const getHeadToHeadMatches = (team1Id: number, team2Id: number) => {
-    const h2hMatches = matches.filter(match => 
-      (match.team1_id === team1Id && match.team2_id === team2Id) ||
-      (match.team1_id === team2Id && match.team2_id === team1Id)
+    return matches.filter(match =>
+      isMatchDecided(match) && (
+        (match.team1_id === team1Id && match.team2_id === team2Id) ||
+        (match.team1_id === team2Id && match.team2_id === team1Id)
+      )
     );
-    console.log(`Found ${h2hMatches.length} H2H matches between teams ${team1Id} and ${team2Id}`);
-    return h2hMatches;
   };
 
   // Calculate head-to-head statistics
@@ -202,15 +140,9 @@ export function calculateStandings(teams: Team[], matches: MatchWithTeams[]): Te
     };
   };
 
-  const haveSameRecord = (a: TeamStanding, b: TeamStanding) => {
-    const aWinRate = a.wins / (a.wins + a.losses) || 0;
-    const bWinRate = b.wins / (b.wins + b.losses) || 0;
-    
-    if (aWinRate !== bWinRate) return false;
-    if (a.losses !== b.losses) return false;
-    
-    return true;
-  };
+  // Compare wins and losses directly: win rate alone makes 3-0 and 2-0 look identical.
+  const haveSameRecord = (a: TeamStanding, b: TeamStanding) =>
+    a.wins === b.wins && a.losses === b.losses;
 
     // Helper function to apply tiebreakers between two teams
   const applyTiebreakers = (a: TeamStanding, b: TeamStanding): number => {
@@ -341,8 +273,10 @@ export function calculateStandings(teams: Team[], matches: MatchWithTeams[]): Te
     const topTeams = teamValues.filter(tv => tv.value === maxValue).map(tv => tv.team);
     const remainingTeams = teamValues.filter(tv => tv.value < maxValue).map(tv => tv.team);
 
-    // If we can't create subgroups, move to next category
-    if (remainingTeams.length === 0 || maxValue === 0) {
+    // If every team has the same value this criterion can't split them, so move to the next one.
+    // (Don't treat maxValue === 0 as "can't split": overall map/round differentials can legitimately
+    // be 0 for the leader and negative for everyone else.)
+    if (remainingTeams.length === 0) {
       const nextCriterion = criterion === 'match' ? 'map' : 
                            criterion === 'map' ? 'round' : 
                            criterion === 'round' ? 'overallMap' : 
@@ -375,25 +309,14 @@ export function calculateStandings(teams: Team[], matches: MatchWithTeams[]): Te
     if (a.losses !== b.losses) {
       return a.losses - b.losses;
     }
-    
-    // Check if teams have the same W/L record, if so apply tiebreakers
-    if (haveSameRecord(a, b)) {
-      return applyTiebreakers(a, b);
+
+    // Same win rate and losses but different wins only happens for unbeaten teams (3-0 vs 2-0).
+    if (a.wins !== b.wins) {
+      return b.wins - a.wins;
     }
-    
-    // Map differential
-    const aMapDiff = a.mapWins - a.mapLosses;
-    const bMapDiff = b.mapWins - b.mapLosses;
-    
-    if (aMapDiff !== bMapDiff) {
-      return bMapDiff - aMapDiff;
-    }
-    
-    //Round differential
-    const aRoundDiff = a.roundWins - a.roundLosses;
-    const bRoundDiff = b.roundWins - b.roundLosses;
-    
-    return bRoundDiff - aRoundDiff;
+
+    // Identical records: apply tiebreakers
+    return applyTiebreakers(a, b);
   });
 
   // Apply subgroup tiebreaker for teams with same record
