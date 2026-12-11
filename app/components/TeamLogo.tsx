@@ -32,12 +32,15 @@ export default function TeamLogo({ name, logoUrl, size = 24 }: TeamLogoProps) {
     );
   }
 
+  // Logos are small PNGs that their CDNs already cache long-term, so they're loaded
+  // directly. Going through the image optimizer only added a request on every mount.
   return (
     <Image
       src={logoUrl}
       alt=""
       width={size}
       height={size}
+      unoptimized
       onError={() => setFailed(true)}
       style={{ width: size, height: size }}
       className="shrink-0 object-contain"

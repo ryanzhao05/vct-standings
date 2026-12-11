@@ -10,12 +10,13 @@ import Notification from "./components/Notification";
 import ContactModal from "./components/ContactModal";
 import EndOfSeasonModal from "./components/EndOfSeasonModal";
 import { calculateStandings } from "../lib/standings-calculator";
+import { trackShareEvent } from "../lib/supabase-data";
 import {
-  getTeamsByRegion,
-  getMatchesByRegion,
-  trackShareEvent,
-} from "../lib/supabase-data";
-import { dataCache } from "../lib/data-cache";
+  getCachedRegion,
+  loadRegion,
+  needsRefresh,
+  type RegionData,
+} from "../lib/region-data";
 import {
   getPredictionsForRegion,
   savePrediction,
@@ -29,14 +30,32 @@ import {
 } from "../lib/share-utils";
 import { Team, MatchWithTeams } from "../lib/supabase";
 
+type PredictionsMap = {
+  [matchId: number]: { team1Score: number; team2Score: number };
+};
+
+function loadPredictionsMap(region: Region): PredictionsMap {
+  const map: PredictionsMap = {};
+  for (const pred of getPredictionsForRegion(region)) {
+    map[pred.matchId] = {
+      team1Score: pred.team1Score,
+      team2Score: pred.team2Score,
+    };
+  }
+  return map;
+}
+
+const isRegion = (value: string): value is Region =>
+  REGIONS.some((r) => r.id === value);
+
 export default function Home() {
   const [selectedRegion, setSelectedRegion] = useState<Region>("americas");
-  const [teams, setTeams] = useState<Team[]>([]);
-  const [matches, setMatches] = useState<MatchWithTeams[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [predictions, setPredictions] = useState<{
-    [key: number]: { team1Score: number; team2Score: number };
-  }>({});
+  // Loaded data is kept per region, so switching tabs renders the right data
+  // immediately and a late response can never land on the wrong region.
+  const [dataByRegion, setDataByRegion] = useState<
+    Partial<Record<Region, RegionData>>
+  >({});
+  const [predictions, setPredictions] = useState<PredictionsMap>({});
   const [notification, setNotification] = useState<{
     message: string;
     type: "success" | "error";
@@ -70,122 +89,67 @@ export default function Home() {
   // end-of-season dialog's "Simulate from week 1" starts from a clean slate.
   const handleEnterSimulation = () => setIsResimulating(true);
 
-  // Preload data for other regions in the background
+  const storeRegionData = (region: Region, data: RegionData) =>
+    setDataByRegion((prev) => ({ ...prev, [region]: data }));
+
+  // Load the selected region if it has never loaded or its data is old. Cached data
+  // stays on screen while a refresh happens in the background.
   useEffect(() => {
-    const preloadOtherRegions = async () => {
-      const otherRegions = REGIONS.filter((r) => r.id !== selectedRegion);
-
-      for (const region of otherRegions) {
-        // Only preload if not already cached
-        if (!dataCache.hasCachedData(region.id)) {
-          try {
-            const [teamsData, matchesData] = await Promise.all([
-              getTeamsByRegion(region.id),
-              getMatchesByRegion(region.id),
-            ]);
-
-            dataCache.setTeams(region.id, teamsData);
-            dataCache.setMatches(region.id, matchesData);
-          } catch (error) {
-            console.error(`Error preloading data for ${region.id}:`, error);
-          }
-        }
-      }
-    };
-
-    // Preload after a short delay to not interfere with current region loading
-    const timer = setTimeout(preloadOtherRegions, 1000);
-    return () => clearTimeout(timer);
+    const cached = getCachedRegion(selectedRegion);
+    if (cached) storeRegionData(selectedRegion, cached);
+    if (needsRefresh(selectedRegion)) {
+      loadRegion(selectedRegion)
+        .then((data) => storeRegionData(selectedRegion, data))
+        .catch((error) =>
+          console.error(`Error loading ${selectedRegion}:`, error)
+        );
+    }
   }, [selectedRegion]);
 
+  // Load the other regions in the background shortly after the page opens,
+  // so switching tabs doesn't wait on the network.
   useEffect(() => {
-    const shareData = extractShareDataFromUrl();
-    if (shareData) {
-      setSelectedRegion(shareData.region as Region);
-
-      // Convert predictions to the format expected by the app
-      const predictionsMap: {
-        [key: number]: { team1Score: number; team2Score: number };
-      } = {};
-      shareData.predictions.forEach((pred) => {
-        predictionsMap[pred.matchId] = {
-          team1Score: pred.team1Score,
-          team2Score: pred.team2Score,
-        };
-      });
-      setPredictions(predictionsMap);
-
-      shareData.predictions.forEach((pred) => {
-        savePrediction(
-          pred.matchId,
-          pred.team1Score,
-          pred.team2Score,
-          pred.region,
-        );
-      });
-
-      // Clear the URL parameter
-      const url = new URL(window.location.href);
-      url.searchParams.delete("share");
-      window.history.replaceState({}, "", url.toString());
-
-      setNotification({
-        message: `Imported ${shareData.predictions.length} predictions`,
-        type: "success",
-        isVisible: true,
-      });
-    }
+    const timer = setTimeout(() => {
+      for (const { id } of REGIONS) {
+        if (!needsRefresh(id)) continue;
+        loadRegion(id)
+          .then((data) => storeRegionData(id, data))
+          .catch((error) => console.error(`Error preloading ${id}:`, error));
+      }
+    }, 1000);
+    return () => clearTimeout(timer);
   }, []);
 
-  // Fetch data when region changes
+  // Read predictions from a share link, or this browser's saved ones, on first load.
   useEffect(() => {
-    async function fetchData() {
-      // Check if we have cached data
-      const cachedTeams = dataCache.getTeams(selectedRegion);
-      const cachedMatches = dataCache.getMatches(selectedRegion);
-
-      if (cachedTeams && cachedMatches) {
-        // Use cached data
-        setTeams(cachedTeams);
-        setMatches(cachedMatches);
-      } else {
-        // Fetch fresh data
-        setLoading(true);
-        try {
-          const [teamsData, matchesData] = await Promise.all([
-            getTeamsByRegion(selectedRegion),
-            getMatchesByRegion(selectedRegion),
-          ]);
-
-          // Cache the data
-          dataCache.setTeams(selectedRegion, teamsData);
-          dataCache.setMatches(selectedRegion, matchesData);
-
-          setTeams(teamsData);
-          setMatches(matchesData);
-        } catch (error) {
-          console.error("Error fetching data:", error);
-        } finally {
-          setLoading(false);
-        }
-      }
-
-      // Load user's predictions for this region
-      const userPredictions = getPredictionsForRegion(selectedRegion);
-      const predictionsMap: {
-        [key: number]: { team1Score: number; team2Score: number };
-      } = {};
-      userPredictions.forEach((pred) => {
-        predictionsMap[pred.matchId] = {
-          team1Score: pred.team1Score,
-          team2Score: pred.team2Score,
-        };
-      });
-      setPredictions(predictionsMap);
+    const shareData = extractShareDataFromUrl();
+    if (!shareData || !isRegion(shareData.region)) {
+      setPredictions(loadPredictionsMap("americas"));
+      return;
     }
 
-    fetchData();
-  }, [selectedRegion]);
+    for (const pred of shareData.predictions) {
+      savePrediction(pred.matchId, pred.team1Score, pred.team2Score, shareData.region);
+    }
+    setSelectedRegion(shareData.region);
+    setPredictions(loadPredictionsMap(shareData.region));
+
+    // Clear the URL parameter
+    const url = new URL(window.location.href);
+    url.searchParams.delete("share");
+    window.history.replaceState({}, "", url.toString());
+
+    setNotification({
+      message: `Imported ${shareData.predictions.length} predictions`,
+      type: "success",
+      isVisible: true,
+    });
+  }, []);
+
+  const regionData = dataByRegion[selectedRegion];
+  const loading = !regionData;
+  const teams: Team[] = regionData?.teams ?? [];
+  const matches: MatchWithTeams[] = regionData?.matches ?? [];
 
   // Group teams by their group
   const groupAlphaTeams = teams.filter((team) => team.group_name === "alpha");
@@ -329,6 +293,7 @@ export default function Home() {
 
   const handleRegionChange = (region: Region) => {
     setSelectedRegion(region);
+    setPredictions(loadPredictionsMap(region));
   };
 
   const handleMatchScoreChange = (
