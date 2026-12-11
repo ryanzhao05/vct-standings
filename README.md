@@ -2,7 +2,7 @@
 
 An interactive **Valorant Champions Tour (VCT) standings simulator** that lets fans predict match outcomes and see real-time playoff scenarios. Users can input their predictions for group stage matches and watch the standings update dynamically across all regions.
 
-🔗 Live: [vctstandings.com](https://www.vctstandings.com)
+🔗 Live: [vctstandings.vercel.app](https://vctstandings.vercel.app)
 
 ## ✨ Features
 
