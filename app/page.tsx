@@ -1,21 +1,22 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { Loader2 } from "lucide-react";
 import Header from "./components/Header";
-import RegionTabs from "./components/RegionTabs";
+import { REGIONS, type Region } from "./components/RegionTabs";
 import StandingsTable from "./components/StandingsTable";
 import GroupMatches from "./components/GroupMatches";
 import Notification from "./components/Notification";
 import ContactModal from "./components/ContactModal";
 import EndOfSeasonModal from "./components/EndOfSeasonModal";
 import { calculateStandings } from "../lib/standings-calculator";
-import type { TeamStanding } from "../lib/standings-calculator";
+import { trackShareEvent } from "../lib/supabase-data";
 import {
-  getTeamsByRegion,
-  getMatchesByRegion,
-  trackShareEvent,
-} from "../lib/supabase-data";
-import { dataCache } from "../lib/data-cache";
+  getCachedRegion,
+  loadRegion,
+  needsRefresh,
+  type RegionData,
+} from "../lib/region-data";
 import {
   getPredictionsForRegion,
   savePrediction,
@@ -26,20 +27,35 @@ import {
   generateShareUrl,
   copyToClipboard,
   extractShareDataFromUrl,
-  formatShareData,
 } from "../lib/share-utils";
 import { Team, MatchWithTeams } from "../lib/supabase";
 
-type Region = "americas" | "emea" | "pacific" | "china";
+type PredictionsMap = {
+  [matchId: number]: { team1Score: number; team2Score: number };
+};
+
+function loadPredictionsMap(region: Region): PredictionsMap {
+  const map: PredictionsMap = {};
+  for (const pred of getPredictionsForRegion(region)) {
+    map[pred.matchId] = {
+      team1Score: pred.team1Score,
+      team2Score: pred.team2Score,
+    };
+  }
+  return map;
+}
+
+const isRegion = (value: string): value is Region =>
+  REGIONS.some((r) => r.id === value);
 
 export default function Home() {
   const [selectedRegion, setSelectedRegion] = useState<Region>("americas");
-  const [teams, setTeams] = useState<Team[]>([]);
-  const [matches, setMatches] = useState<MatchWithTeams[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [predictions, setPredictions] = useState<{
-    [key: number]: { team1Score: number; team2Score: number };
-  }>({});
+  // Loaded data is kept per region, so switching tabs renders the right data
+  // immediately and a late response can never land on the wrong region.
+  const [dataByRegion, setDataByRegion] = useState<
+    Partial<Record<Region, RegionData>>
+  >({});
+  const [predictions, setPredictions] = useState<PredictionsMap>({});
   const [notification, setNotification] = useState<{
     message: string;
     type: "success" | "error";
@@ -48,13 +64,6 @@ export default function Home() {
   const [showContactModal, setShowContactModal] = useState(false);
   const [showEndOfSeasonModal, setShowEndOfSeasonModal] = useState(false);
   const [isResimulating, setIsResimulating] = useState(false);
-
-  const regions = [
-    { id: "americas", name: "Americas" },
-    { id: "emea", name: "EMEA" },
-    { id: "pacific", name: "Pacific" },
-    { id: "china", name: "China" },
-  ] as const;
 
   useEffect(() => {
     setShowEndOfSeasonModal(true);
@@ -70,128 +79,77 @@ export default function Home() {
     setIsResimulating(true);
 
     // Clear all predictions for all regions to start fresh
-    regions.forEach((region) => {
+    REGIONS.forEach((region) => {
       deleteAllPredictions(region.id);
     });
     setPredictions({});
   };
 
-  // Preload data for other regions in the background
+  // Switching modes from the page keeps existing predictions; only the
+  // end-of-season dialog's "Simulate from week 1" starts from a clean slate.
+  const handleEnterSimulation = () => setIsResimulating(true);
+
+  const storeRegionData = (region: Region, data: RegionData) =>
+    setDataByRegion((prev) => ({ ...prev, [region]: data }));
+
+  // Load the selected region if it has never loaded or its data is old. Cached data
+  // stays on screen while a refresh happens in the background.
   useEffect(() => {
-    const preloadOtherRegions = async () => {
-      const otherRegions = regions.filter((r) => r.id !== selectedRegion);
-
-      for (const region of otherRegions) {
-        // Only preload if not already cached
-        if (!dataCache.hasCachedData(region.id)) {
-          try {
-            const [teamsData, matchesData] = await Promise.all([
-              getTeamsByRegion(region.id),
-              getMatchesByRegion(region.id),
-            ]);
-
-            dataCache.setTeams(region.id, teamsData);
-            dataCache.setMatches(region.id, matchesData);
-          } catch (error) {
-            console.error(`Error preloading data for ${region.id}:`, error);
-          }
-        }
-      }
-    };
-
-    // Preload after a short delay to not interfere with current region loading
-    const timer = setTimeout(preloadOtherRegions, 1000);
-    return () => clearTimeout(timer);
+    const cached = getCachedRegion(selectedRegion);
+    if (cached) storeRegionData(selectedRegion, cached);
+    if (needsRefresh(selectedRegion)) {
+      loadRegion(selectedRegion)
+        .then((data) => storeRegionData(selectedRegion, data))
+        .catch((error) =>
+          console.error(`Error loading ${selectedRegion}:`, error)
+        );
+    }
   }, [selectedRegion]);
 
+  // Load the other regions in the background shortly after the page opens,
+  // so switching tabs doesn't wait on the network.
   useEffect(() => {
-    const shareData = extractShareDataFromUrl();
-    if (shareData) {
-      setSelectedRegion(shareData.region as Region);
-
-      // Convert predictions to the format expected by the app
-      const predictionsMap: {
-        [key: number]: { team1Score: number; team2Score: number };
-      } = {};
-      shareData.predictions.forEach((pred) => {
-        predictionsMap[pred.matchId] = {
-          team1Score: pred.team1Score,
-          team2Score: pred.team2Score,
-        };
-      });
-      setPredictions(predictionsMap);
-
-      shareData.predictions.forEach((pred) => {
-        savePrediction(
-          pred.matchId,
-          pred.team1Score,
-          pred.team2Score,
-          pred.region
-        );
-      });
-
-      // Clear the URL parameter
-      const url = new URL(window.location.href);
-      url.searchParams.delete("share");
-      window.history.replaceState({}, "", url.toString());
-
-      setNotification({
-        message: `Imported ${shareData.predictions.length} predictions`,
-        type: "success",
-        isVisible: true,
-      });
-    }
+    const timer = setTimeout(() => {
+      for (const { id } of REGIONS) {
+        if (!needsRefresh(id)) continue;
+        loadRegion(id)
+          .then((data) => storeRegionData(id, data))
+          .catch((error) => console.error(`Error preloading ${id}:`, error));
+      }
+    }, 1000);
+    return () => clearTimeout(timer);
   }, []);
 
-  // Fetch data when region changes
+  // Read predictions from a share link, or this browser's saved ones, on first load.
   useEffect(() => {
-    async function fetchData() {
-      // Check if we have cached data
-      const cachedTeams = dataCache.getTeams(selectedRegion);
-      const cachedMatches = dataCache.getMatches(selectedRegion);
-
-      if (cachedTeams && cachedMatches) {
-        // Use cached data
-        setTeams(cachedTeams);
-        setMatches(cachedMatches);
-      } else {
-        // Fetch fresh data
-        setLoading(true);
-        try {
-          const [teamsData, matchesData] = await Promise.all([
-            getTeamsByRegion(selectedRegion),
-            getMatchesByRegion(selectedRegion),
-          ]);
-
-          // Cache the data
-          dataCache.setTeams(selectedRegion, teamsData);
-          dataCache.setMatches(selectedRegion, matchesData);
-
-          setTeams(teamsData);
-          setMatches(matchesData);
-        } catch (error) {
-          console.error("Error fetching data:", error);
-        } finally {
-          setLoading(false);
-        }
-      }
-
-      // Load user's predictions for this region
-      const userPredictions = getPredictionsForRegion(selectedRegion);
-      const predictionsMap: {
-        [key: number]: { team1Score: number; team2Score: number };
-      } = {};
-      userPredictions.forEach((pred) => {
-        predictionsMap[pred.matchId] = {
-          team1Score: pred.team1Score,
-          team2Score: pred.team2Score,
-        };
-      });
-      setPredictions(predictionsMap);
+    const shareData = extractShareDataFromUrl();
+    if (!shareData || !isRegion(shareData.region)) {
+      setPredictions(loadPredictionsMap("americas"));
+      return;
     }
 
-    fetchData();
-  }, [selectedRegion]);
+    for (const pred of shareData.predictions) {
+      savePrediction(pred.matchId, pred.team1Score, pred.team2Score, shareData.region);
+    }
+    setSelectedRegion(shareData.region);
+    setPredictions(loadPredictionsMap(shareData.region));
+
+    // Clear the URL parameter
+    const url = new URL(window.location.href);
+    url.searchParams.delete("share");
+    window.history.replaceState({}, "", url.toString());
+
+    setNotification({
+      message: `Imported ${shareData.predictions.length} predictions`,
+      type: "success",
+      isVisible: true,
+    });
+  }, []);
+
+  const regionData = dataByRegion[selectedRegion];
+  const loading = !regionData;
+  const teams: Team[] = regionData?.teams ?? [];
+  const matches: MatchWithTeams[] = regionData?.matches ?? [];
 
   // Group teams by their group
   const groupAlphaTeams = teams.filter((team) => team.group_name === "alpha");
@@ -211,46 +169,39 @@ export default function Home() {
     return allMatches;
   };
 
-  // Group matches by their group and merge with user predictions
-  const groupAlphaMatches = getFilteredMatches(
-    matches.filter((match) =>
-      groupAlphaTeams.some(
-        (team) => team.id === match.team1_id || team.id === match.team2_id
-      )
-    )
-  ).map((match) => ({
-    ...match,
-    team1_score: predictions[match.id]?.team1Score ?? match.team1_score,
-    team2_score: predictions[match.id]?.team2Score ?? match.team2_score,
+  // A prediction only applies to a match that's still open in the current mode.
+  // In final-standings mode, completed matches always show the official result,
+  // even if a prediction for them was saved while simulating.
+  const isPredicted = (match: MatchWithTeams) =>
+    !match.is_completed && predictions[match.id] !== undefined;
 
-    is_completed: isResimulating ? false : match.is_completed,
-  }));
+  const applyPredictions = (groupMatches: MatchWithTeams[]) =>
+    getFilteredMatches(groupMatches).map((match) =>
+      isPredicted(match)
+        ? {
+            ...match,
+            team1_score: predictions[match.id].team1Score,
+            team2_score: predictions[match.id].team2Score,
+          }
+        : match,
+    );
 
-  const groupOmegaMatches = getFilteredMatches(
-    matches.filter((match) =>
-      groupOmegaTeams.some(
-        (team) => team.id === match.team1_id || team.id === match.team2_id
-      )
-    )
-  ).map((match) => ({
-    ...match,
-    team1_score: predictions[match.id]?.team1Score ?? match.team1_score,
-    team2_score: predictions[match.id]?.team2Score ?? match.team2_score,
-    is_completed: isResimulating ? false : match.is_completed,
-  }));
+  const isInGroup = (groupTeams: Team[]) => (match: MatchWithTeams) =>
+    groupTeams.some(
+      (team) => team.id === match.team1_id || team.id === match.team2_id,
+    );
 
-  // Calculate predictions per group
-  const getGroupPredictions = (groupMatches: MatchWithTeams[]) => {
-    return groupMatches.filter(
-      (match) =>
-        predictions[match.id] &&
-        (predictions[match.id].team1Score > 0 ||
-          predictions[match.id].team2Score > 0)
-    ).length;
-  };
+  const groupAlphaMatches = applyPredictions(
+    matches.filter(isInGroup(groupAlphaTeams)),
+  );
+  const groupOmegaMatches = applyPredictions(
+    matches.filter(isInGroup(groupOmegaTeams)),
+  );
 
-  const groupAlphaPredictionCount = getGroupPredictions(groupAlphaMatches);
-  const groupOmegaPredictionCount = getGroupPredictions(groupOmegaMatches);
+  const groupAlphaPredictionCount =
+    groupAlphaMatches.filter(isPredicted).length;
+  const groupOmegaPredictionCount =
+    groupOmegaMatches.filter(isPredicted).length;
 
   // In resimulation mode, reset team round counts to 0
   const getResimulatedTeams = (teams: Team[]) => {
@@ -266,11 +217,11 @@ export default function Home() {
   // Calculate standings based on current match predictions
   const groupAlphaStandings = calculateStandings(
     getResimulatedTeams(groupAlphaTeams),
-    groupAlphaMatches
+    groupAlphaMatches,
   );
   const groupOmegaStandings = calculateStandings(
     getResimulatedTeams(groupOmegaTeams),
-    groupOmegaMatches
+    groupOmegaMatches,
   );
 
   const handleResetAll = () => {
@@ -285,7 +236,7 @@ export default function Home() {
       const currentPredictions = getPredictionsForRegion(selectedRegion);
 
       const activePredictions = currentPredictions.filter(
-        (pred) => pred.team1Score > 0 || pred.team2Score > 0
+        (pred) => pred.team1Score > 0 || pred.team2Score > 0,
       );
 
       if (activePredictions.length === 0) {
@@ -315,7 +266,7 @@ export default function Home() {
         await trackShareEvent(
           selectedRegion,
           activePredictions.length,
-          shareUrl
+          shareUrl,
         );
 
         setNotification({
@@ -342,12 +293,13 @@ export default function Home() {
 
   const handleRegionChange = (region: Region) => {
     setSelectedRegion(region);
+    setPredictions(loadPredictionsMap(region));
   };
 
   const handleMatchScoreChange = (
     matchId: number,
     team1Score: number,
-    team2Score: number
+    team2Score: number,
   ) => {
     // If both scores are 0, remove the prediction
     if (team1Score === 0 && team2Score === 0) {
@@ -370,29 +322,156 @@ export default function Home() {
     }
   };
 
-  const handleGroupReset = (groupMatches: MatchWithTeams[]) => {
-    // Delete predictions for matches in this group
-    groupMatches.forEach((match) => {
-      deleteAllPredictions(selectedRegion);
-    });
-    setPredictions({});
-  };
+  const region = REGIONS.find((r) => r.id === selectedRegion) ?? REGIONS[0];
+  const regionName = region.name;
+  const predictedMatchIds = new Set(
+    [...groupAlphaMatches, ...groupOmegaMatches]
+      .filter(isPredicted)
+      .map((match) => match.id),
+  );
+  const hasPredictions = predictedMatchIds.size > 0;
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-background text-foreground flex items-center justify-center">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-red-500 mx-auto mb-4"></div>
-          <p className="text-lg">
-            Loading {regions.find((r) => r.id === selectedRegion)?.name} data...
-          </p>
-        </div>
-      </div>
-    );
-  }
+  const groups = [
+    {
+      name: "Group Alpha",
+      standings: groupAlphaStandings,
+      matches: groupAlphaMatches,
+      predictionCount: groupAlphaPredictionCount,
+    },
+    {
+      name: "Group Omega",
+      standings: groupOmegaStandings,
+      matches: groupOmegaMatches,
+      predictionCount: groupOmegaPredictionCount,
+    },
+  ];
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="flex min-h-screen flex-col">
+      <Header
+        selectedRegion={selectedRegion}
+        onRegionChange={handleRegionChange}
+        onShareLink={handleShareLink}
+        onContactClick={() => setShowContactModal(true)}
+      />
+
+      <div
+        className="relative overflow-hidden border-b border-rule bg-well"
+        style={{ "--region-tint": region.tint } as React.CSSProperties}
+      >
+        <div aria-hidden className="region-wash absolute inset-0" />
+        <div className="relative mx-auto flex max-w-7xl flex-col gap-6 px-4 pt-8 pb-7 sm:px-6 lg:flex-row lg:items-end lg:justify-between lg:pt-12">
+          <div>
+            <h1 className="font-compressed text-[64px] leading-[0.85] uppercase sm:text-[96px]">
+              {regionName}
+            </h1>
+            <p className="mt-3 text-base text-bone/80">
+              Stage 2 group stage, VCT 2025
+            </p>
+          </div>
+
+          <div className="lg:max-w-sm lg:text-right">
+            <div
+              role="group"
+              aria-label="Results mode"
+              className="inline-flex bg-ink p-1"
+            >
+              <button
+                type="button"
+                aria-pressed={!isResimulating}
+                onClick={handleViewCompleted}
+                className={`h-9 cursor-pointer px-4 text-sm font-semibold transition-colors ${
+                  !isResimulating
+                    ? "bg-raised text-bone"
+                    : "text-steel hover:text-bone"
+                }`}
+              >
+                Final standings
+              </button>
+              <button
+                type="button"
+                aria-pressed={isResimulating}
+                onClick={handleEnterSimulation}
+                className={`h-9 cursor-pointer px-4 text-sm font-semibold transition-colors ${
+                  isResimulating
+                    ? "bg-raised text-bone"
+                    : "text-steel hover:text-bone"
+                }`}
+              >
+                Simulate from week 1
+              </button>
+            </div>
+            <p className="mt-3 text-sm text-steel">
+              {isResimulating
+                ? "Put in your predictions! Predicted maps count as 13–7"
+                : "Switch to simulation to play out what-ifs"}
+            </p>
+            {hasPredictions && (
+              <button
+                type="button"
+                onClick={handleResetAll}
+                className="mt-2 cursor-pointer text-sm font-semibold text-bone underline decoration-rule underline-offset-4 transition-colors hover:decoration-bone"
+              >
+                Clear {regionName} predictions
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:py-10">
+        {loading ? (
+          <div
+            role="status"
+            className="flex items-center gap-3 py-24 text-steel"
+          >
+            <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
+            Loading {regionName} standings…
+          </div>
+        ) : teams.length === 0 ? (
+          <div className="max-w-md py-24">
+            <h2 className="font-compressed text-3xl leading-none">
+              Standings didn&rsquo;t load
+            </h2>
+            <p className="mt-3 text-sm text-bone/80">
+              {regionName} team data isn&rsquo;t available right now. Refresh
+              the page in a minute to try again.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-14 lg:grid-cols-2 lg:gap-8">
+            {groups.map((group) => (
+              <div key={group.name} className="@container min-w-0 space-y-6">
+                <StandingsTable
+                  title={group.name}
+                  standings={group.standings}
+                  predictionCount={group.predictionCount}
+                />
+                <GroupMatches
+                  title={`${group.name} matches`}
+                  matches={group.matches}
+                  predictedMatchIds={predictedMatchIds}
+                  onMatchScoreChange={handleMatchScoreChange}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </main>
+
+      <footer className="border-t border-rule bg-well">
+        <div className="mx-auto max-w-7xl space-y-3 px-4 py-8 text-xs leading-relaxed text-steel sm:px-6">
+          <p className="text-sm text-bone/80">Made by Ryan Zhao</p>
+          <p className="max-w-3xl">
+            VCT Standings isn&rsquo;t endorsed by Riot Games and doesn&rsquo;t
+            reflect the views or opinions of Riot Games or anyone officially
+            involved in producing or managing Riot Games properties. Riot Games,
+            and all associated properties are trademarks or registered
+            trademarks of Riot Games, Inc.
+          </p>
+        </div>
+      </footer>
+
       <Notification
         message={notification.message}
         type={notification.type}
@@ -401,82 +480,6 @@ export default function Home() {
           setNotification((prev) => ({ ...prev, isVisible: false }))
         }
       />
-      <Header
-        selectedRegion={
-          regions.find((r) => r.id === selectedRegion)?.name || "Americas"
-        }
-        onResetAll={handleResetAll}
-        onShareLink={handleShareLink}
-        onContactClick={() => setShowContactModal(true)}
-        isResimulating={isResimulating}
-      />
-
-      <RegionTabs
-        selectedRegion={selectedRegion}
-        onRegionChange={handleRegionChange}
-      />
-
-      {/* Main Table Content */}
-      <main className="container mx-auto px-4 py-6">
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 lg:gap-6">
-          {/* Group Alpha Section */}
-          <div className="space-y-4 lg:space-y-6">
-            <StandingsTable
-              title="Group Alpha"
-              subtitle="Top 4 teams qualify for playoffs"
-              standings={groupAlphaStandings}
-              hasPredictions={groupAlphaPredictionCount > 0}
-              predictionCount={groupAlphaPredictionCount}
-            />
-            <div className="h-[500px] lg:h-[600px] xl:hidden">
-              <GroupMatches
-                title="Group Alpha Matches"
-                matches={groupAlphaMatches}
-                onMatchScoreChange={handleMatchScoreChange}
-                onReset={() => handleGroupReset(groupAlphaMatches)}
-              />
-            </div>
-          </div>
-
-          {/* Group Omega Section */}
-          <div className="space-y-4 lg:space-y-6">
-            <StandingsTable
-              title="Group Omega"
-              subtitle="Top 4 teams qualify for playoffs"
-              standings={groupOmegaStandings}
-              hasPredictions={groupOmegaPredictionCount > 0}
-              predictionCount={groupOmegaPredictionCount}
-            />
-            <div className="h-[500px] lg:h-[600px] xl:hidden">
-              <GroupMatches
-                title="Group Omega Matches"
-                matches={groupOmegaMatches}
-                onMatchScoreChange={handleMatchScoreChange}
-                onReset={() => handleGroupReset(groupOmegaMatches)}
-              />
-            </div>
-          </div>
-
-          {/* Desktop only match sections */}
-          <div className="hidden xl:block h-[500px] lg:h-[600px]">
-            <GroupMatches
-              title="Group Alpha Matches"
-              matches={groupAlphaMatches}
-              onMatchScoreChange={handleMatchScoreChange}
-              onReset={() => handleGroupReset(groupAlphaMatches)}
-            />
-          </div>
-
-          <div className="hidden xl:block h-[500px] lg:h-[600px]">
-            <GroupMatches
-              title="Group Omega Matches"
-              matches={groupOmegaMatches}
-              onMatchScoreChange={handleMatchScoreChange}
-              onReset={() => handleGroupReset(groupOmegaMatches)}
-            />
-          </div>
-        </div>
-      </main>
 
       <ContactModal
         isOpen={showContactModal}
@@ -489,14 +492,6 @@ export default function Home() {
         onViewCompleted={handleViewCompleted}
         onResimulate={handleResimulate}
       />
-
-      <footer className="border-t border-border bg-card mt-8">
-        <div className="container mx-auto px-4 py-4">
-          <div className="text-center">
-            <p className="text-gray-400 text-sm">Made with ❤️ by Ryan Zhao</p>
-          </div>
-        </div>
-      </footer>
     </div>
   );
 }

@@ -1,171 +1,182 @@
-import Image from "next/image";
+"use client";
 
-interface TeamStanding {
-  id: number;
-  name: string;
-  abbreviation?: string;
-  logo_url?: string;
-  position: number;
-  wins: number;
-  losses: number;
-  mapWins: number;
-  mapLosses: number;
-  roundWins: number;
-  roundLosses: number;
-  isQualified: boolean;
-}
+import { Fragment, useLayoutEffect, useRef } from "react";
+import TeamLogo from "./TeamLogo";
+import type { TeamStanding } from "../../lib/standings-calculator";
+
+const PLAYOFF_SPOTS = 4;
 
 interface StandingsTableProps {
   title: string;
-  subtitle: string;
   standings: TeamStanding[];
-  hasPredictions?: boolean;
-  predictionCount?: number;
+  predictionCount: number;
+}
+
+function formatDiff(diff: number) {
+  return diff > 0 ? `+${diff}` : `${diff}`;
+}
+
+/**
+ * Slides rows from their previous position to their new one when the order changes,
+ * so it's visible which teams moved after a prediction. Skipped for reduced motion.
+ */
+function useRowReorderAnimation(order: string) {
+  const rows = useRef(new Map<number, HTMLTableRowElement>());
+  const previousTops = useRef(new Map<number, number>());
+
+  useLayoutEffect(() => {
+    const reduceMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    ).matches;
+
+    rows.current.forEach((row, teamId) => {
+      const top = row.offsetTop;
+      const previousTop = previousTops.current.get(teamId);
+      if (!reduceMotion && previousTop !== undefined && previousTop !== top) {
+        row.animate(
+          [
+            { transform: `translateY(${previousTop - top}px)` },
+            { transform: "translateY(0)" },
+          ],
+          { duration: 380, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }
+        );
+      }
+      previousTops.current.set(teamId, top);
+    });
+  }, [order]);
+
+  return (teamId: number) => (row: HTMLTableRowElement | null) => {
+    if (row) rows.current.set(teamId, row);
+    else rows.current.delete(teamId);
+  };
 }
 
 export default function StandingsTable({
   title,
-  subtitle,
   standings,
-  hasPredictions = false,
-  predictionCount = 0,
+  predictionCount,
 }: StandingsTableProps) {
-  const getMapRecord = (team: TeamStanding) => {
-    return `${team.mapWins}-${team.mapLosses}`;
-  };
-
-  const getRoundsRecord = (team: TeamStanding) => {
-    return `${team.roundWins}/${team.roundLosses}`;
-  };
-
-  const getRoundDifferential = (team: TeamStanding) => {
-    const diff = team.roundWins - team.roundLosses;
-    return diff > 0 ? `+${diff}` : diff < 0 ? `${diff}` : "0";
-  };
-
-  const getDifferentialColor = (team: TeamStanding) => {
-    const diff = team.roundWins - team.roundLosses;
-
-    if (diff > 0) return "text-green-400";
-    if (diff < 0) return "text-red-400";
-    return "text-white";
-  };
+  const rowRef = useRowReorderAnimation(standings.map((t) => t.id).join(","));
 
   return (
-    <div
-      className={`rounded-lg pt-2 pb-4 px-4 lg:pt-3 lg:pb-6 lg:px-6 border border-border ${
-        hasPredictions
-          ? "bg-gradient-to-r from-blue-900/20 to-purple-900/20 border-blue-500/30"
-          : "bg-card"
-      }`}
-    >
-      <div>
-        <div className="flex items-center justify-between min-h-[60px] lg:min-h-[80px]">
-          <div>
-            <h2 className="text-lg lg:text-xl font-bold text-white">{title}</h2>
-            <p className="text-xs lg:text-sm text-gray-400">{subtitle}</p>
-          </div>
+    <section aria-label={`${title} standings`} className="bg-panel">
+      <div className="flex items-end justify-between gap-4 px-4 pt-4 pb-3 sm:px-5">
+        <h2 className="font-compressed text-[28px] leading-none">{title}</h2>
+        {predictionCount > 0 && (
+          <p className="flex items-center gap-1.5 text-xs font-semibold text-predict">
+            <span aria-hidden className="h-1.5 w-1.5 bg-predict" />
+            Includes {predictionCount} predicted{" "}
+            {predictionCount === 1 ? "match" : "matches"}
+          </p>
+        )}
+      </div>
 
-          {hasPredictions ? (
-            <div className="flex flex-col sm:flex-row items-center gap-2 px-4 py-2 bg-blue-600/20 border border-blue-500/30 rounded-lg min-w-[120px]">
-              <div className="text-center sm:text-right flex-1">
-                <div className="text-xs font-semibold text-blue-300 flex items-center justify-center sm:justify-end gap-1">
-                  <span className="text-blue-400 text-sm">🔮</span>
-                  PREDICTED STANDINGS
-                </div>
-                <div className="text-xs text-blue-200">
-                  {predictionCount} match{predictionCount !== 1 ? "es" : ""}{" "}
-                  predicted
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="min-w-[120px]"></div>
-          )}
-        </div>
-      </div>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[600px]">
-          <thead>
-            <tr className="border-b border-border">
-              <th className="text-left py-2 lg:py-3 px-1 lg:px-2 text-xs lg:text-sm font-medium text-gray-400">
-                #
-              </th>
-              <th className="text-left py-2 lg:py-3 px-1 lg:px-2 text-xs lg:text-sm font-medium text-gray-400">
-                Team
-              </th>
-              <th className="text-left py-2 lg:py-3 px-1 lg:px-2 text-xs lg:text-sm font-medium text-gray-400">
-                W-L
-              </th>
-              <th className="text-left py-2 lg:py-3 px-1 lg:px-2 text-xs lg:text-sm font-medium text-gray-400">
+      <table className="w-full border-collapse text-sm tabular-nums">
+        <thead>
+          <tr className="border-y border-rule text-left text-xs text-steel">
+            <th scope="col" className="w-10 py-2 pl-4 font-medium sm:pl-5">
+              <span className="sr-only">Position</span>
+            </th>
+            <th scope="col" className="py-2 font-medium">
+              Team
+            </th>
+            <th scope="col" className="w-14 py-2 text-right font-medium">
+              <abbr title="Match wins and losses" className="no-underline">
+                W–L
+              </abbr>
+            </th>
+            <th scope="col" className="w-14 py-2 text-right font-medium">
+              <abbr title="Maps won and lost" className="no-underline">
                 Maps
-              </th>
-              <th className="text-left py-2 lg:py-3 px-1 lg:px-2 text-xs lg:text-sm font-medium text-gray-400">
+              </abbr>
+            </th>
+            <th
+              scope="col"
+              className="hidden w-20 py-2 text-right font-medium sm:table-cell"
+            >
+              <abbr title="Rounds won and lost" className="no-underline">
                 Rounds
-              </th>
-              <th className="text-left py-2 lg:py-3 px-1 lg:px-2 text-xs lg:text-sm font-medium text-gray-400">
-                Round Diff
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {standings.map((team) => (
-              <tr
-                key={team.id}
-                className={`border-b border-border/50 relative ${
-                  team.isQualified
-                    ? "border-l-4 lg:border-l-8 !border-l-emerald-600"
-                    : "border-l-4 lg:border-l-8 !border-l-rose-500"
-                }`}
-              >
-                <td className="py-2 lg:py-3 px-2 lg:px-4 text-xs lg:text-sm text-white">
-                  {team.position}
-                </td>
-                <td className="py-2 lg:py-3 px-1 lg:px-2 text-xs lg:text-sm text-white">
-                  <div className="flex items-center gap-2 lg:gap-3">
-                    {team.logo_url ? (
-                      <div className="relative w-6 h-6 lg:w-8 lg:h-8">
-                        <Image
-                          src={team.logo_url}
-                          alt={`${team.name} logo`}
-                          fill
-                          className="object-contain"
-                          onError={() => {
-                            // Fallback is handled by the span below
-                          }}
-                        />
+              </abbr>
+            </th>
+            <th scope="col" className="w-16 py-2 pr-4 text-right font-medium sm:pr-5">
+              <abbr title="Round differential" className="no-underline">
+                RD
+              </abbr>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {standings.map((team) => {
+            const roundDiff = team.roundWins - team.roundLosses;
+            return (
+              <Fragment key={team.id}>
+                {team.position === PLAYOFF_SPOTS + 1 && (
+                  <tr aria-hidden>
+                    <td colSpan={6} className="px-4 sm:px-5">
+                      <div className="flex items-center gap-3 py-1.5">
+                        <span className="h-px flex-1 bg-brand/60" />
+                        <span className="text-[11px] font-semibold text-brand">
+                          Top {PLAYOFF_SPOTS} advance to playoffs
+                        </span>
+                        <span className="h-px flex-1 bg-brand/60" />
                       </div>
-                    ) : null}
-                    <span className={team.logo_url ? "hidden" : "inline"}>
-                      {team.abbreviation ||
-                        team.name.substring(0, 3).toUpperCase()}
-                    </span>
-                    <span className="ml-1 lg:ml-2 font-semibold truncate max-w-[80px] lg:max-w-none">
-                      {team.name}
-                    </span>
-                  </div>
-                </td>
-                <td className="py-2 lg:py-3 px-1 lg:px-2 text-xs lg:text-sm text-white font-extrabold">
-                  {team.wins}-{team.losses}
-                </td>
-                <td className="py-2 lg:py-3 px-1 lg:px-2 text-xs lg:text-sm text-white">
-                  {getMapRecord(team)}
-                </td>
-                <td className="py-2 lg:py-3 px-1 lg:px-2 text-xs lg:text-sm text-white">
-                  {getRoundsRecord(team)}
-                </td>
-                <td
-                  className={`py-2 lg:py-3 px-1 lg:px-2 text-xs lg:text-sm ${getDifferentialColor(
-                    team
-                  )}`}
+                    </td>
+                  </tr>
+                )}
+                <tr
+                  ref={rowRef(team.id)}
+                  className="relative border-b border-rule/60 bg-panel last:border-b-0"
                 >
-                  {getRoundDifferential(team)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+                  <td
+                    className={`py-3 pl-4 sm:pl-5 ${
+                      team.isQualified ? "text-brand" : "text-steel"
+                    }`}
+                  >
+                    <span className="font-compressed text-lg leading-none">
+                      {team.position}
+                    </span>
+                    <span className="sr-only">
+                      {team.isQualified ? ", playoff spot" : ", eliminated"}
+                    </span>
+                  </td>
+                  <td className="py-3">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <TeamLogo name={team.name} logoUrl={team.logo_url} />
+                      <span
+                        className={`truncate font-semibold ${
+                          team.isQualified ? "text-bone" : "text-bone/70"
+                        }`}
+                      >
+                        {team.name.trim()}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="py-3 text-right font-semibold">
+                    {team.wins}–{team.losses}
+                  </td>
+                  <td className="py-3 text-right text-bone/80">
+                    {team.mapWins}–{team.mapLosses}
+                  </td>
+                  <td className="hidden py-3 text-right text-steel sm:table-cell">
+                    {team.roundWins}–{team.roundLosses}
+                  </td>
+                  <td
+                    className={`py-3 pr-4 text-right font-semibold sm:pr-5 ${
+                      roundDiff > 0
+                        ? "text-bone"
+                        : roundDiff < 0
+                          ? "text-steel"
+                          : "text-bone/70"
+                    }`}
+                  >
+                    {formatDiff(roundDiff)}
+                  </td>
+                </tr>
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
   );
 }
