@@ -20,18 +20,6 @@ An interactive **Valorant Champions Tour (VCT) standings simulator** that lets f
 - **Data Source**: PandaScore API for live VCT data
 - **Deployment**: Vercel
 
-## 📸 Screenshots
-
-<img width="800" alt="VCT Standings - Main Interface" src="https://github.com/user-attachments/assets/612fd0a7-5d19-4076-86c8-0fef1fe3b359" />
-
-*Standings table*
-
-<br></br>
-
-<img width="800" alt="VCT Standings - Match Predictions" src="https://github.com/user-attachments/assets/aee98417-4c33-4f36-80d1-f72f882bf99a" />
-
-*Match predictions*
-
 ## 👨‍💻 Developer
 
 **Ryan Zhao**
