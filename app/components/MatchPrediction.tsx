@@ -1,22 +1,52 @@
-import Image from "next/image";
+import TeamLogo from "./TeamLogo";
+
+interface MatchTeam {
+  name: string;
+  logo_url?: string;
+}
 
 interface MatchPredictionProps {
-  team1: {
-    id: string;
-    name: string;
-    abbreviation: string;
-    logo_url?: string;
-  };
-  team2: {
-    id: string;
-    name: string;
-    abbreviation: string;
-    logo_url?: string;
-  };
+  team1: MatchTeam;
+  team2: MatchTeam;
   team1Score: number;
   team2Score: number;
   isCompleted?: boolean;
   onScoreChange: (team1Score: number, team2Score: number) => void;
+}
+
+// Every possible best-of-3 result, from team 1's side.
+const OUTCOMES: readonly [number, number][] = [
+  [2, 0],
+  [2, 1],
+  [1, 2],
+  [0, 2],
+];
+
+function TeamSide({
+  team,
+  align,
+  dimmed,
+}: {
+  team: MatchTeam;
+  align: "left" | "right";
+  dimmed: boolean;
+}) {
+  return (
+    <div
+      className={`flex min-w-0 items-center gap-2.5 ${
+        align === "right" ? "flex-row-reverse text-right" : ""
+      }`}
+    >
+      <TeamLogo name={team.name} logoUrl={team.logo_url} size={22} />
+      <span
+        className={`truncate text-sm font-semibold transition-colors ${
+          dimmed ? "text-steel" : "text-bone"
+        }`}
+      >
+        {team.name.trim()}
+      </span>
+    </div>
+  );
 }
 
 export default function MatchPrediction({
@@ -27,142 +57,69 @@ export default function MatchPrediction({
   isCompleted = false,
   onScoreChange,
 }: MatchPredictionProps) {
-  // Determine winner for green underline
-  const team1Wins = team1Score == 2;
-  const team2Wins = team2Score == 2;
-
-  const handleScoreChange = (team: "team1" | "team2", newScore: number) => {
-    if (isCompleted || newScore < 0 || newScore > 2) return;
-
-    let newTeam1Score = team1Score;
-    let newTeam2Score = team2Score;
-
-    if (team === "team1") {
-      newTeam1Score = newScore;
-    } else {
-      newTeam2Score = newScore;
-    }
-
-    if (newTeam1Score === 2 && newTeam2Score === 2) {
-      return; // Don't allow both teams to have 2 wins
-    }
-
-    onScoreChange(newTeam1Score, newTeam2Score);
-  };
+  const isDecided =
+    team1Score !== team2Score && Math.max(team1Score, team2Score) === 2;
+  const team1Lost = isDecided && team2Score > team1Score;
+  const team2Lost = isDecided && team1Score > team2Score;
 
   return (
-    <div
-      className={`flex flex-col sm:flex-row items-center justify-between p-3 lg:p-4 rounded-lg gap-3 ${
-        isCompleted ? "bg-accent/50 border !border-green-500/20" : "bg-accent"
+    <li
+      className={`grid grid-cols-2 items-center gap-x-3 gap-y-2.5 py-3 pl-3 pr-3 @lg:grid-cols-[1fr_auto_1fr] @lg:gap-y-0 @lg:py-2.5 @lg:pl-4 ${
+        isDecided && !isCompleted
+          ? "border-l-2 border-predict"
+          : "border-l-2 border-transparent"
       }`}
     >
-      {/* Team 1 */}
-      <div
-        className={`flex items-center justify-center gap-2 lg:gap-3 w-full sm:w-auto ${
-          team1Wins ? "relative" : ""
-        }`}
-      >
-        <div className="flex items-center gap-2 lg:gap-3">
-          {team1Wins && (
-            <div className="absolute -bottom-2 left-0 right-0 h-0.5 lg:h-1 bg-emerald-600"></div>
-          )}
-          <div className="flex items-center gap-1 lg:gap-2">
-            {team1.logo_url ? (
-              <div className="relative w-6 h-6 lg:w-8 lg:h-8">
-                <Image
-                  src={team1.logo_url}
-                  alt={`${team1.name} logo`}
-                  fill
-                  className="object-contain"
-                  onError={() => {}}
-                />
-              </div>
-            ) : null}
-            <span
-              className={`text-xs lg:text-sm font-medium text-white ${
-                team1.logo_url ? "hidden" : "inline"
-              }`}
-            >
-              {team1.abbreviation}
-            </span>
-          </div>
-          <div className="flex items-center justify-center gap-1 lg:gap-2">
-            <button
-              onClick={() => handleScoreChange("team1", team1Score - 1)}
-              disabled={isCompleted}
-              className="w-6 h-6 lg:w-8 lg:h-8 bg-background text-foreground rounded flex items-center justify-center hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer text-xs lg:text-sm"
-            >
-              -
-            </button>
-            <span className="w-8 lg:w-12 text-center text-white font-bold text-xs lg:text-sm">
-              {team1Score}
-            </span>
-            <button
-              onClick={() => handleScoreChange("team1", team1Score + 1)}
-              disabled={team1Score >= 2 || isCompleted}
-              className="w-6 h-6 lg:w-8 lg:h-8 bg-background text-foreground rounded flex items-center justify-center hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer text-xs lg:text-sm"
-            >
-              +
-            </button>
-          </div>
+      <TeamSide team={team1} align="left" dimmed={team1Lost} />
+
+      {isCompleted ? (
+        <div
+          className="font-compressed col-span-2 row-start-2 flex items-baseline justify-center gap-2 text-2xl leading-none @lg:col-span-1 @lg:row-start-auto @lg:w-[148px]"
+          aria-label={`Final score ${team1Score} to ${team2Score}`}
+        >
+          <span className={team1Lost ? "text-steel" : "text-bone"}>
+            {team1Score}
+          </span>
+          <span className="text-base text-steel">–</span>
+          <span className={team2Lost ? "text-steel" : "text-bone"}>
+            {team2Score}
+          </span>
         </div>
-      </div>
-      <div className="flex justify-center items-center">
-        <span className="text-xs lg:text-sm text-gray-400">VS</span>
-      </div>
-      {/* Team 2 */}
-      <div
-        className={`flex items-center justify-center gap-2 lg:gap-3 w-full sm:w-auto ${
-          team2Wins ? "relative" : ""
-        }`}
-      >
-        <div className="flex items-center gap-2 lg:gap-3">
-          {team2Wins && (
-            <div className="absolute -bottom-2 left-0 right-0 h-0.5 lg:h-1 bg-emerald-600"></div>
-          )}
-          <div className="flex items-center gap-1 lg:gap-2">
-            {team2.logo_url ? (
-              <div className="relative w-6 h-6 lg:w-8 lg:h-8">
-                <Image
-                  src={team2.logo_url}
-                  alt={`${team2.name} logo`}
-                  fill
-                  className="object-contain"
-                  onError={() => {
-                    // Fallback is handled by the span below
-                  }}
-                />
-              </div>
-            ) : null}
-            <span
-              className={`text-xs lg:text-sm font-medium text-white ${
-                team2.logo_url ? "hidden" : "inline"
-              }`}
-            >
-              {team2.abbreviation}
-            </span>
-          </div>
-          <div className="flex items-center justify-center gap-1 lg:gap-2">
-            <button
-              onClick={() => handleScoreChange("team2", team2Score - 1)}
-              disabled={isCompleted}
-              className="w-6 h-6 lg:w-8 lg:h-8 bg-background text-foreground rounded flex items-center justify-center hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer text-xs lg:text-sm"
-            >
-              -
-            </button>
-            <span className="w-8 lg:w-12 text-center text-white font-bold text-xs lg:text-sm">
-              {team2Score}
-            </span>
-            <button
-              onClick={() => handleScoreChange("team2", team2Score + 1)}
-              disabled={team2Score >= 2 || isCompleted}
-              className="w-6 h-6 lg:w-8 lg:h-8 bg-background text-foreground rounded flex items-center justify-center hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer text-xs lg:text-sm"
-            >
-              +
-            </button>
-          </div>
+      ) : (
+        <div
+          role="group"
+          aria-label={`Predict ${team1.name.trim()} vs ${team2.name.trim()}`}
+          className="col-span-2 row-start-2 flex gap-0.5 @lg:col-span-1 @lg:row-start-auto @lg:w-[148px]"
+        >
+          {OUTCOMES.map(([score1, score2]) => {
+            const isSelected = score1 === team1Score && score2 === team2Score;
+            const winner = score1 > score2 ? team1.name : team2.name;
+            return (
+              <button
+                key={`${score1}-${score2}`}
+                type="button"
+                aria-pressed={isSelected}
+                aria-label={`${winner.trim()} wins ${Math.max(score1, score2)}–${Math.min(score1, score2)}`}
+                title={isSelected ? "Click again to clear" : undefined}
+                onClick={() =>
+                  isSelected ? onScoreChange(0, 0) : onScoreChange(score1, score2)
+                }
+                className={`h-9 flex-1 cursor-pointer text-xs @lg:h-8 font-semibold tabular-nums transition-colors ${
+                  isSelected
+                    ? "bg-predict text-ink"
+                    : "bg-raised text-steel hover:bg-rule hover:text-bone"
+                }`}
+              >
+                {score1}–{score2}
+              </button>
+            );
+          })}
         </div>
+      )}
+
+      <div className="col-start-2 row-start-1 min-w-0 @lg:col-start-auto @lg:row-start-auto">
+        <TeamSide team={team2} align="right" dimmed={team2Lost} />
       </div>
-    </div>
+    </li>
   );
 }

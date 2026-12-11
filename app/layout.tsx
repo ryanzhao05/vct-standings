@@ -1,17 +1,18 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import { Archivo } from "next/font/google";
 import { Analytics } from "@vercel/analytics/react";
 import "./globals.css";
 
-const inter = Inter({
-  subsets: ["latin"],
-  variable: "--font-inter",
+const archivo = Archivo({
+  subsets: ["latin", "latin-ext"],
+  axes: ["wdth"],
+  variable: "--font-archivo",
 });
 
 export const metadata: Metadata = {
   title: "VCT Standings",
   description:
-    "Interactive VCT standings predictor for Valorant esports. Predict match outcomes and see how your favorite teams can qualify for playoffs.",
+    "Predict VCT group stage results and see which Valorant teams make playoffs.",
   keywords:
     "VCT, Valorant, esports, standings, predictions, Valorant Champions Tour",
   icons: {
@@ -24,6 +25,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  themeColor: "#0a0e13",
 };
 
 export default function RootLayout({
@@ -32,10 +34,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
-      <body
-        className={`${inter.variable} antialiased bg-background text-foreground min-h-screen`}
-      >
+    <html lang="en" className={archivo.variable}>
+      <body className="min-h-screen">
         {children}
         <Analytics />
       </body>

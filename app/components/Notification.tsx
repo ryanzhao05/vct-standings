@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { CheckCircle, XCircle, X } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { X } from "lucide-react";
 
 interface NotificationProps {
   message: string;
@@ -8,43 +8,46 @@ interface NotificationProps {
   onClose: () => void;
 }
 
+const AUTO_DISMISS_MS = 4000;
+
 export default function Notification({
   message,
   type,
   isVisible,
   onClose,
 }: NotificationProps) {
+  // Keep the latest onClose without restarting the timer on every parent render.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
-    if (isVisible) {
-      const timer = setTimeout(() => {
-        onClose();
-      }, 3000);
-      return () => clearTimeout(timer);
-    }
-  }, [isVisible, onClose]);
+    if (!isVisible) return;
+    const timer = setTimeout(() => onCloseRef.current(), AUTO_DISMISS_MS);
+    return () => clearTimeout(timer);
+  }, [isVisible, message]);
 
   if (!isVisible) return null;
 
   return (
-    <div className="fixed top-4 right-4 z-50 animate-in slide-in-from-right-2">
+    <div
+      role={type === "error" ? "alert" : "status"}
+      className="toast-in fixed inset-x-4 bottom-4 z-50 sm:inset-x-auto sm:right-6 sm:bottom-6 sm:max-w-sm"
+    >
       <div
-        className={`flex items-center gap-3 px-4 py-3 rounded-lg shadow-lg border ${
-          type === "success"
-            ? "bg-green-500/10 border-green-500/20 text-green-400"
-            : "bg-red-500/10 border-red-500/20 text-red-400"
+        className={`flex items-start gap-3 border-l-2 bg-raised px-4 py-3 shadow-[0_12px_32px_rgba(0,0,0,0.45)] ${
+          type === "success" ? "border-predict" : "border-brand"
         }`}
       >
-        {type === "success" ? (
-          <CheckCircle className="w-5 h-5" />
-        ) : (
-          <XCircle className="w-5 h-5" />
-        )}
-        <span className="text-sm font-medium">{message}</span>
+        <p className="min-w-0 flex-1 text-sm font-medium break-words text-bone">
+          {message}
+        </p>
         <button
+          type="button"
           onClick={onClose}
-          className="ml-2 hover:opacity-70 transition-opacity"
+          aria-label="Dismiss"
+          className="-mr-1 shrink-0 cursor-pointer text-steel transition-colors hover:text-bone"
         >
-          <X className="w-4 h-4" />
+          <X className="h-4 w-4" aria-hidden />
         </button>
       </div>
     </div>

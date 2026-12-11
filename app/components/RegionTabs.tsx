@@ -1,49 +1,62 @@
 import Image from "next/image";
 
-type Region = "americas" | "emea" | "pacific" | "china";
+export type Region = "americas" | "emea" | "pacific" | "china";
+
+// `tint` is the dominant color of each region's icon, used for the title gradient.
+export const REGIONS: readonly {
+  id: Region;
+  name: string;
+  icon: string;
+  tint: string;
+}[] = [
+  { id: "americas", name: "Americas", icon: "/vct_icons/americas.png", tint: "#ff570c" },
+  { id: "emea", name: "EMEA", icon: "/vct_icons/emea.png", tint: "#d5ff1d" },
+  { id: "pacific", name: "Pacific", icon: "/vct_icons/pacific.png", tint: "#01d2d7" },
+  { id: "china", name: "China", icon: "/vct_icons/china.png", tint: "#e73056" },
+];
 
 interface RegionTabsProps {
   selectedRegion: Region;
   onRegionChange: (region: Region) => void;
 }
 
-const regions = [
-  { id: "americas", name: "Americas", icon: "/vct_icons/americas.png" },
-  { id: "emea", name: "EMEA", icon: "/vct_icons/emea.png" },
-  { id: "pacific", name: "Pacific", icon: "/vct_icons/pacific.png" },
-  { id: "china", name: "China", icon: "/vct_icons/china.png" },
-] as const;
-
 export default function RegionTabs({
   selectedRegion,
   onRegionChange,
 }: RegionTabsProps) {
   return (
-    <div className="border-b border-border bg-card">
-      <div className="container mx-auto px-4">
-        <div className="flex space-x-1 overflow-x-auto">
-          {regions.map((region) => (
-            <button
-              key={region.id}
-              onClick={() => onRegionChange(region.id)}
-              className={`px-3 lg:px-6 py-2 lg:py-3 text-xs lg:text-sm font-medium rounded-t-lg transition-colors cursor-pointer flex items-center space-x-1 lg:space-x-2 flex-shrink-0 ${
-                selectedRegion === region.id
-                  ? "bg-background text-foreground border-b-2 selected-region-border"
-                  : "text-gray-400 hover:text-gray-300 hover:bg-accent"
+    <nav aria-label="Region" className="flex h-full overflow-x-auto">
+      {REGIONS.map((region) => {
+        const isActive = selectedRegion === region.id;
+        return (
+          <button
+            key={region.id}
+            type="button"
+            onClick={() => onRegionChange(region.id)}
+            aria-current={isActive ? "page" : undefined}
+            className={`relative flex shrink-0 cursor-pointer items-center gap-2 px-3 text-sm font-semibold transition-colors sm:px-4 ${
+              isActive ? "text-bone" : "text-steel hover:text-bone"
+            }`}
+          >
+            <Image
+              src={region.icon}
+              alt=""
+              width={18}
+              height={18}
+              className={`h-[18px] w-[18px] transition-opacity ${
+                isActive ? "opacity-100" : "opacity-60"
               }`}
-            >
-              <Image
-                src={region.icon}
-                alt={`${region.name} region icon`}
-                width={20}
-                height={20}
-                className="w-4 h-4 lg:w-5 lg:h-5"
-              />
-              <span>{region.name}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
+            />
+            {region.name}
+            <span
+              aria-hidden
+              className={`absolute inset-x-3 bottom-0 h-[3px] bg-brand transition-transform duration-200 sm:inset-x-4 ${
+                isActive ? "scale-x-100" : "scale-x-0"
+              }`}
+            />
+          </button>
+        );
+      })}
+    </nav>
   );
 }
