@@ -1,31 +1,49 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { syncRegionData, syncVCTTeams, testPandaScoreConnection, getSyncStatus } from '@/lib/admin-sync';
+import { checkSyncAuth } from '@/lib/sync-auth';
+
+// PandaScore series IDs for the current stage.
+const SERIES_IDS: Record<string, number> = {
+  americas: 9442,
+  emea: 9441,
+  pacific: 9435,
+  china: 9434,
+};
 
 export async function POST(request: NextRequest) {
+  const auth = checkSyncAuth(request.headers.get('authorization'));
+  if (auth === 'not-configured') {
+    return NextResponse.json({ error: 'Sync is disabled: SYNC_SECRET is not set' }, { status: 503 });
+  }
+  if (auth === 'unauthorized') {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
   try {
     const { searchParams } = new URL(request.url);
     const action = searchParams.get('action');
-    const region = searchParams.get('region');
 
     switch (action) {
       case 'test-connection':
-        const testResult = await testPandaScoreConnection();
-        return NextResponse.json(testResult);
+        return NextResponse.json(await testPandaScoreConnection());
 
       case 'sync-teams':
-        const teamsResult = await syncVCTTeams();
-        return NextResponse.json(teamsResult);
+        return NextResponse.json(await syncVCTTeams());
 
-      case 'sync-region':
-        if (!region) {
-          return NextResponse.json({ error: 'region parameter required' }, { status: 400 });
+      case 'sync-region': {
+        const region = searchParams.get('region');
+        const seriesId = region ? SERIES_IDS[region] : undefined;
+        if (!region || seriesId === undefined) {
+          return NextResponse.json(
+            { error: `region must be one of: ${Object.keys(SERIES_IDS).join(', ')}` },
+            { status: 400 }
+          );
         }
-        const regionResult = await syncRegionData(region, getSeriesId(region));
-        return NextResponse.json(regionResult);
+        return NextResponse.json(await syncRegionData(region, seriesId));
+      }
 
       case 'status':
-        const statusResult = await getSyncStatus();
-        return NextResponse.json(statusResult);
+        return NextResponse.json(await getSyncStatus());
 
       default:
         return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
@@ -38,13 +56,3 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-
-function getSeriesId(region: string): number {
-  const seriesMap: Record<string, number> = {
-    'americas': 9442,
-    'emea': 9441,
-    'pacific': 9435,
-    'china': 9434
-  };
-  return seriesMap[region] || 9442;
-} 
